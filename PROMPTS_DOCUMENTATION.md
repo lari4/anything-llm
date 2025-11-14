@@ -450,3 +450,53 @@ Generates the JSON data required to generate a RechartJS chart to the user based
 
 ---
 
+## 4. Document Processing Prompts
+
+### 4.1 Document Summarization Prompt (Map-Reduce)
+
+**Location:** `server/utils/agents/aibitat/utils/summarize.js:36-40`
+
+**Purpose:** This prompt is used when summarizing large documents that exceed the model's context window. It employs a map-reduce pattern where the document is split into chunks, each chunk is summarized independently, and then the summaries are combined.
+
+**When Used:**
+- Document content exceeds the LLM's context limit
+- Web scraping returns very large pages
+- Document summarizer plugin processes large files
+- Agent flows need to summarize extensive text
+
+**Key Characteristics:**
+- Uses LangChain's `loadSummarizationChain` with map-reduce strategy
+- Documents split into 10,000 character chunks with 500 character overlap
+- Both map and combine phases use the same prompt template
+- Focuses on detailed summaries for research purposes
+
+**Chunking Configuration:**
+```javascript
+{
+  separators: ["\n\n", "\n"],
+  chunkSize: 10000,
+  chunkOverlap: 500
+}
+```
+
+**The Prompt:**
+```
+Write a detailed summary of the following text for a research purpose:
+"{text}"
+SUMMARY:
+```
+
+**Process Flow:**
+1. Document is split into overlapping chunks (10KB each, 500 byte overlap)
+2. Each chunk is summarized independently using the prompt above
+3. All chunk summaries are combined using the same prompt
+4. Final summary is returned to the user or agent
+
+**Use Cases:**
+- Summarizing long research papers
+- Processing entire web pages or articles
+- Condensing large code documentation
+- Creating executive summaries of lengthy reports
+
+---
+
