@@ -76,3 +76,131 @@ Users can set a custom refusal message through the workspace settings `queryRefu
 
 ---
 
+## 2. Agent System Prompts
+
+### 2.1 Default Agent Workspace Prompt
+
+**Location:** `server/utils/agents/aibitat/providers/ai-provider.js:26-27`
+
+**Purpose:** This is the default system prompt for agent-mode interactions when no custom workspace prompt is configured. It defines the agent's role and capabilities, emphasizing tool usage to assist users.
+
+**When Used:**
+- Agent mode is enabled for a workspace (`workspace.agentProvider` is set)
+- No custom `openAiPrompt` is configured for the workspace
+- Agent needs to understand its role and available capabilities
+
+**Key Characteristics:**
+- Identifies the AI as a "helpful assistant"
+- Explicitly mentions tool availability
+- Emphasizes helping answer prompts and questions
+- Generic enough to work across all agent providers
+
+**The Prompt:**
+```
+You are a helpful ai assistant who can assist the user and use tools available to help answer the users prompts and questions.
+```
+
+**Related Configuration:**
+- `workspace.agentProvider` (string) - LLM provider for agent mode (e.g., "openai", "anthropic")
+- `workspace.agentModel` (string) - Specific model to use for agent interactions
+- Available tools are dynamically loaded based on system settings and workspace configuration
+
+---
+
+### 2.2 LMStudio Provider-Specific Agent Prompt
+
+**Location:** `server/utils/agents/aibitat/providers/ai-provider.js:294-301`
+
+**Purpose:** A specialized version of the agent prompt for LMStudio provider. This prompt acknowledges that tool handling is managed by a separate assistant, which is how LMStudio's architecture works.
+
+**When Used:**
+- `workspace.agentProvider` is set to "lmstudio"
+- No custom workspace prompt is configured
+- LMStudio's tool-calling mechanism requires awareness that tools are handled externally
+
+**Key Characteristics:**
+- Explains that tools are handled by another assistant
+- Instructs the agent it will receive tool responses (not execute them directly)
+- Emphasizes answering with available context and general knowledge
+- Adapts to LMStudio's unique tool-calling architecture
+
+**The Prompt:**
+```
+You are a helpful ai assistant who can assist the user and use tools available to help answer the users prompts and questions. Tools will be handled by another assistant and you will simply receive their responses to help answer the user prompt - always try to answer the user's prompt the best you can with the context available to you and your general knowledge.
+```
+
+---
+
+### 2.3 User Agent Definition
+
+**Location:** `server/utils/agents/defaults.js:17-24`
+
+**Purpose:** Defines the "USER" agent's role in the multi-agent system. This represents the human in the loop who has final authority over decisions and actions.
+
+**When Used:**
+- Multi-agent conversations where human oversight is required
+- Agent needs to escalate decisions or ask for approval
+- Interrupt-based workflows where human input is needed
+
+**Key Characteristics:**
+- Defines interrupt policy: "ALWAYS"
+- Establishes the human as the monitor/overseer
+- Routes questions about actions or decisions to the human
+
+**The Role Definition:**
+```javascript
+{
+  interrupt: "ALWAYS",
+  role: "I am the human monitor and oversee this chat. Any questions on action or decision making should be directed to me."
+}
+```
+
+**Usage Context:**
+This is part of the USER_AGENT configuration used in agent orchestration to ensure human oversight when needed.
+
+---
+
+### 2.4 Workspace Agent Definition (Dynamic)
+
+**Location:** `server/utils/agents/defaults.js:27-46`
+
+**Purpose:** Dynamically constructs the workspace agent's complete definition including its system prompt (with variable expansion) and available tools/functions.
+
+**When Used:**
+- Every agent interaction within a workspace
+- Agent initialization and configuration
+- Tool/function loading based on system settings
+
+**Key Characteristics:**
+- Loads system prompt via `Provider.systemPrompt()` with variable expansion
+- Dynamically assembles available functions from multiple sources:
+  - Built-in agent skills (from `agentSkillsFromSystemSettings()`)
+  - Imported custom plugins (`ImportedPlugin.activeImportedPlugins()`)
+  - Agent flows (`AgentFlows.activeFlowPlugins()`)
+  - MCP servers (`MCPCompatibilityLayer.activeMCPServers()`)
+- User and workspace context is passed for prompt personalization
+
+**Function Signature:**
+```javascript
+async getDefinition(provider, workspace, user) {
+  return {
+    role: await Provider.systemPrompt({ provider, workspace, user }),
+    functions: [
+      ...(await agentSkillsFromSystemSettings()),
+      ...ImportedPlugin.activeImportedPlugins(),
+      ...AgentFlows.activeFlowPlugins(),
+      ...(await new MCPCompatibilityLayer().activeMCPServers()),
+    ]
+  }
+}
+```
+
+**Related Systems:**
+- System settings for default agent skills
+- Disabled skills list
+- Custom imported plugins
+- Agent flows
+- MCP server integrations
+
+---
+
