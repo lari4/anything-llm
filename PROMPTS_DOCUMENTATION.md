@@ -500,3 +500,174 @@ SUMMARY:
 
 ---
 
+## 5. Context Building & RAG Prompts
+
+### 5.1 Context Formatting Template
+
+**Location:** `server/utils/AiProviders/anthropic/index.js:246-256` (and similar in other providers)
+
+**Purpose:** Formats retrieved documents from the vector database into structured context blocks that are injected into the user's prompt. This is a core component of RAG (Retrieval Augmented Generation).
+
+**When Used:**
+- Every chat message in non-agent mode
+- Vector similarity search returns relevant documents
+- Pinned documents are attached to workspace
+- Files are attached to the current thread/user context
+
+**Key Characteristics:**
+- Each document is wrapped in numbered context blocks
+- Clear start and end markers for each context piece
+- Numbered sequentially starting from 0
+- Appended to the prompt before sending to LLM
+- Multiple contexts are concatenated with blank lines
+
+**The Context Format:**
+```
+\nContext:\n
+[CONTEXT 0]:
+{document text}
+[END CONTEXT 0]
+
+[CONTEXT 1]:
+{document text}
+[END CONTEXT 1]
+
+...
+```
+
+**Implementation:**
+```javascript
+#appendContext(contextTexts = []) {
+  if (!contextTexts || !contextTexts.length) return "";
+  return (
+    "\nContext:\n" +
+    contextTexts
+      .map((text, i) => {
+        return `[CONTEXT ${i}]:\n${text}\n[END CONTEXT ${i}]\n\n`;
+      })
+      .join("")
+  );
+}
+```
+
+**Context Sources (in priority order):**
+1. **Pinned Documents** - Highest priority, can use up to 80% of context window
+2. **Attached Files** - Files explicitly attached to workspace, thread, or user
+3. **Vector Search Results** - Documents from similarity search (default: top 4, configurable via `topN`)
+
+**Related Settings:**
+- `workspace.topN` (number, default: 4) - Number of vector search results to include
+- `workspace.similarityThreshold` (float, 0-1, default: 0.25) - Minimum similarity score
+- `workspace.vectorSearchMode` (string) - "default" or "rerank" for result ordering
+
+---
+
+### 5.2 Chat History Formatting
+
+**Location:** `server/utils/helpers/chat/convertTo.js`
+
+**Purpose:** Formats conversation history into a structured prompt format that the LLM can understand, maintaining context across multiple turns.
+
+**When Used:**
+- Every chat interaction (unless history is disabled)
+- Limited by `workspace.openAiHistory` setting (default: 20 messages)
+- Compressed using "cannonball" technique when exceeding token limits
+
+**Key Characteristics:**
+- Formatted as alternating User/Assistant messages
+- Recent messages prioritized (aggressive middle-truncation)
+- Token budget allocation:
+  - System prompt: max 15% of context window
+  - History: max 15% of context window
+  - User prompt: max 70% of context window
+- Last 3 message pairs always preserved when possible
+
+**Chat History Format:**
+```
+User: [user message]
+Assistant: [assistant response]
+User: [user message]
+Assistant: [assistant response]
+...
+```
+
+**Compression Strategy (Cannonball Algorithm):**
+1. Start from the middle of the message array
+2. Remove messages alternating outward from center
+3. Preserve most recent messages (last 3 pairs minimum)
+4. Continue until under token limit
+5. System prompt and current user message are never truncated
+
+---
+
+### 5.3 Message Array Compressor
+
+**Location:** `server/utils/helpers/chat/index.js:49-190`
+
+**Purpose:** Intelligently compresses the full chat prompt (system prompt + history + context + user message) to fit within the model's context window while preserving the most important information.
+
+**When Used:**
+- Models that support message array format (e.g., OpenAI, Anthropic)
+- Every chat interaction where context management is needed
+- Automatically triggered when assembled prompt exceeds token limits
+
+**Token Budget Allocation:**
+```javascript
+{
+  systemPrompt: contextLimit * 0.15,    // 15% - System instructions
+  history: contextLimit * 0.15,          // 15% - Conversation history
+  userPrompt: contextLimit * 0.70        // 70% - Current query + context
+}
+```
+
+**Compression Priorities:**
+1. **Never Truncate:** Current user message core content
+2. **Preserve When Possible:** Last 3 message pairs, system prompt
+3. **Truncate First:** Middle portions of chat history
+4. **Fallback:** Reduce system prompt and context if necessary
+
+**Key Features:**
+- Respects token limits for each model/provider
+- Uses tiktoken for accurate token counting
+- Applies "cannonball" middle-out truncation
+- Returns warnings when aggressive truncation occurs
+
+---
+
+### 5.4 Query Mode vs Chat Mode
+
+**Location:** `server/utils/chats/stream.js:67-68, 202-203`
+
+**Purpose:** Two different operational modes that determine how the system responds when no relevant context is found.
+
+**Chat Mode (Default):**
+- `workspace.chatMode = "chat"`
+- Proceeds with chat even if no context found
+- Uses general knowledge to answer questions
+- Full conversational capability
+
+**Query Mode:**
+- `workspace.chatMode = "query"`
+- Strict RAG mode - only answers with available context
+- Returns refusal message if no relevant documents found
+- Prevents hallucination by refusing to answer without evidence
+
+**No Context Refusal Logic:**
+```javascript
+if (chatMode === "query" && !hasContext) {
+  return queryRefusalResponse || "There is no relevant information in this workspace to answer your query.";
+}
+```
+
+**When Query Mode Triggers Refusal:**
+- Vector search returns no results above `similarityThreshold`
+- No pinned documents available
+- No attached files in current context
+- Workspace explicitly configured as query-only
+
+**Use Cases:**
+- **Chat Mode:** General assistance, brainstorming, coding help, mixed knowledge
+- **Query Mode:** Compliance documentation, legal research, strict fact-checking, enterprise knowledge bases
+
+---
+
