@@ -204,3 +204,249 @@ async getDefinition(provider, workspace, user) {
 
 ---
 
+## 3. Agent Plugin/Tool Prompts
+
+Agent plugins (also called "skills" or "tools") are functions that the AI agent can invoke to perform specific tasks. Each plugin has a description that serves as a prompt to the LLM, explaining when and how to use the tool.
+
+### 3.1 RAG Memory Plugin
+
+**Location:** `server/utils/agents/aibitat/plugins/memory.js:18-19`
+
+**Purpose:** Enables the agent to search the workspace's vector database for relevant documents or store information for later retrieval. This is the core RAG (Retrieval Augmented Generation) capability.
+
+**When Used:**
+- Automatically enabled by default for all agent workspaces
+- Part of the `DEFAULT_SKILLS` array
+- Before searching the internet for information
+- When user explicitly asks to "remember" or "store" information
+
+**Key Characteristics:**
+- Two primary actions: `search` and `store`
+- Searches against local embedded documents
+- Stores text snippets to long-term memory
+- Should be used before web search (local knowledge first)
+- Only stores when user explicitly requests it
+
+**The Plugin Description:**
+```
+Search against local documents for context that is relevant to the query or store a snippet of text into memory for retrieval later. Storing information should only be done when the user specifically requests for information to be remembered or saved to long-term memory. You should use this tool before search the internet for information. Do not use this tool unless you are explicitly told to 'remember' or 'store' information.
+```
+
+**Example Tool Calls:**
+```json
+// Search action
+{
+  "action": "search",
+  "content": "What is AnythingLLM?"
+}
+
+// Store action
+{
+  "action": "store",
+  "content": "I am a robot, the user told me that i am."
+}
+```
+
+---
+
+### 3.2 Web Browsing Plugin
+
+**Location:** `server/utils/agents/aibitat/plugins/web-browsing.js:22-23`
+
+**Purpose:** Allows the agent to search the internet using various search engines to find current information beyond what's in the workspace documents.
+
+**When Used:**
+- Enabled via system settings (`default_agent_skills`)
+- When current/live information is needed
+- After checking local documents (RAG memory should be tried first)
+- For queries about recent events, news, prices, etc.
+
+**Key Characteristics:**
+- Supports multiple search providers: Google, SearchAPI, Serper, Bing, SearXNG, Tavily, DuckDuckGo, Exa
+- Returns search results with snippets
+- Configured via system settings for search provider choice
+- Token-limited results to stay within context window
+
+**The Plugin Description:**
+```
+Searches for a given query using a search engine to get better results for the user query.
+```
+
+**Example Tool Calls:**
+```json
+{ "query": "Winner of today's world series" }
+{ "query": "AAPL stock price today" }
+{ "query": "AnythingLLM" }
+```
+
+---
+
+### 3.3 Document Summarizer Plugin
+
+**Location:** `server/utils/agents/aibitat/plugins/summarize.js:19-20`
+
+**Purpose:** Allows the agent to list available documents in the workspace and summarize specific files in detail.
+
+**When Used:**
+- Automatically enabled by default for all agent workspaces
+- Part of the `DEFAULT_SKILLS` array
+- When user asks about available files
+- When detailed summary of a specific document is needed
+
+**Key Characteristics:**
+- Two actions: `list` (show available files) and `summarize` (summarize a specific file)
+- Uses map-reduce summarization for large documents
+- Returns file descriptions and content summaries
+- Works with document metadata from vector database
+
+**The Plugin Description:**
+```
+Can get the list of files available to search with descriptions and can select a single file to open and summarize.
+```
+
+**Example Tool Calls:**
+```json
+// List available documents
+{ "action": "list", "document_filename": null }
+
+// Summarize a specific file
+{
+  "action": "summarize",
+  "document_filename": "readme.md"
+}
+```
+
+---
+
+### 3.4 Web Scraping Plugin
+
+**Location:** `server/utils/agents/aibitat/plugins/web-scraping.js:18-19`
+
+**Purpose:** Scrapes and extracts the full content of a specific webpage, then optionally summarizes it if the content is too large.
+
+**When Used:**
+- Automatically enabled by default for all agent workspaces
+- Part of the `DEFAULT_SKILLS` array
+- When user provides a specific URL to analyze
+- When detailed content extraction from a webpage is needed
+
+**Key Characteristics:**
+- Fetches and parses HTML content
+- Automatically summarizes if content exceeds token limits
+- Returns cleaned, readable text content
+- Handles URL normalization
+
+**The Plugin Description:**
+```
+Scrapes the content of a webpage or online resource from a provided URL.
+```
+
+**Example Tool Calls:**
+```json
+{ "url": "https://anythingllm.com" }
+{ "url": "https://example.com" }
+```
+
+---
+
+### 3.5 SQL Query Plugin
+
+**Location:** `server/utils/agents/aibitat/plugins/sql-agent/query.js:15-16`
+
+**Purpose:** Enables the agent to execute read-only SQL SELECT queries against configured database connections.
+
+**When Used:**
+- Enabled via system settings when SQL connections are configured
+- When user asks questions about database content
+- For data analysis and reporting queries
+- Only for reading data (no modifications allowed)
+
+**Key Characteristics:**
+- Read-only: Only SELECT statements permitted
+- Requires `database_id` to target specific connection
+- Should include reasonable LIMIT clauses
+- Prevents long-running or crash-inducing queries
+- Supports multiple database types via connectors
+
+**The Plugin Description:**
+```
+Run a read-only SQL query on a `database_id` which will return up rows of data related to the query. The query must only be SELECT statements which do not modify the table data. There should be a reasonable LIMIT on the return quantity to prevent long-running or queries which crash the db.
+```
+
+**Example Tool Calls:**
+```json
+{
+  "database_id": "dvd-rentals",
+  "sql_query": "SELECT * FROM customers"
+}
+
+{
+  "database_id": "sales-db",
+  "sql_query": "SELECT SUM(sale_amount) AS total_sales FROM sales WHERE sale_date >= DATEADD(month, -1, GETDATE())"
+}
+```
+
+---
+
+### 3.6 Chart Creation Plugin
+
+**Location:** `server/utils/agents/aibitat/plugins/rechart.js:18-19`
+
+**Purpose:** Generates RechartJS-compatible JSON configuration to render various types of charts and visualizations based on data and user requirements.
+
+**When Used:**
+- Enabled via system settings
+- When user requests data visualization
+- For presenting analytical results graphically
+- After data has been collected (e.g., from SQL queries or web searches)
+
+**Key Characteristics:**
+- Supports 11 chart types: area, bar, line, composed, scatter, pie, radar, radialBar, treemap, funnel
+- Generates complete chart configuration JSON
+- Includes data, labels, styling, and layout
+- Frontend renders the chart using RechartJS library
+
+**The Plugin Description:**
+```
+Generates the JSON data required to generate a RechartJS chart to the user based on their prompt and available data.
+```
+
+**Supported Chart Types:**
+- Area charts
+- Bar charts (vertical/horizontal)
+- Line charts
+- Composed (multi-type) charts
+- Scatter plots
+- Pie charts
+- Radar charts
+- Radial bar charts
+- Treemaps
+- Funnel charts
+
+---
+
+### 3.7 Default Agent Skills Configuration
+
+**Location:** `server/utils/agents/defaults.js:11-15`
+
+**Purpose:** Defines which plugins are enabled by default for all new workspaces.
+
+**Default Skills (Always Enabled Unless Disabled):**
+1. `rag-memory` - RAG memory/search plugin
+2. `document-summarizer` - Document listing and summarization
+3. `web-scraping` - Webpage content extraction
+
+**Configuration Methods:**
+- **System Settings:** `default_agent_skills` - Additional skills to enable globally
+- **System Settings:** `disabled_agent_skills` - Skills to disable from defaults
+- **Workspace Level:** Skills can be toggled per workspace
+- **Imported Plugins:** Custom user-created plugins
+- **Agent Flows:** Custom multi-step agent workflows
+- **MCP Servers:** Model Context Protocol server integrations
+
+**Plugin Naming Convention:**
+- Simple plugins: Use the plugin name directly (e.g., `"web-browsing"`)
+- Multi-plugin modules: Use `parent#child` format (e.g., `"sql-agent#sql-query"`)
+
+---
+
