@@ -671,3 +671,276 @@ if (chatMode === "query" && !hasContext) {
 
 ---
 
+## 6. Prompt Variables & Customization
+
+### 6.1 System Prompt Variable Expansion
+
+**Location:** `server/models/systemPromptVariables.js:226-330`
+
+**Purpose:** Enables dynamic personalization of prompts by replacing variable placeholders with context-specific values. This allows prompts to adapt based on the current user, workspace, time, and custom variables.
+
+**When Used:**
+- Every time a workspace prompt is loaded for agent or chat mode
+- During system prompt construction via `Provider.systemPrompt()`
+- When rendering prompts with user/workspace context
+- Custom variables defined by administrators
+
+**Variable Syntax:**
+```
+{variable_name}
+```
+
+**Expansion Process:**
+1. Find all variable patterns matching `{variable_name}` in the prompt
+2. Look up variable in available variables (built-in + custom)
+3. If variable is a function, execute it with appropriate context (userId, workspaceId)
+4. Replace placeholder with resolved value
+5. Return fully expanded prompt
+
+---
+
+### 6.2 Built-in System Variables
+
+**Location:** `server/models/systemPromptVariables.js:17-111`
+
+**Purpose:** Pre-defined variables that provide dynamic context about the current time, user, and workspace.
+
+#### Time-Based Variables (Always Available)
+
+**`{time}`** - Current time in localized format
+```javascript
+value: () => moment().format("LTS")
+// Example output: "3:45:30 PM"
+```
+
+**`{date}`** - Current date in long format
+```javascript
+value: () => moment().format("LL")
+// Example output: "November 14, 2025"
+```
+
+**`{datetime}`** - Current date and time combined
+```javascript
+value: () => moment().format("LLLL")
+// Example output: "Friday, November 14, 2025 3:45 PM"
+```
+
+---
+
+#### User Variables (Multi-User Mode Only)
+
+These variables require `userId` to be provided and multi-user mode to be enabled. If not available, they display placeholder text.
+
+**`{user.id}`** - Current user's database ID
+```javascript
+value: (userId = null) => userId || "[User ID]"
+// Example output: "42" or "[User ID]"
+```
+
+**`{user.name}`** - Current user's username
+```javascript
+value: async (userId) => {
+  const user = await prisma.users.findUnique({ where: { id: userId } });
+  return user?.username || "[User name is empty or unknown]";
+}
+// Example output: "john_doe" or "[User name is empty or unknown]"
+```
+
+**`{user.bio}`** - Current user's bio field from their profile
+```javascript
+value: async (userId) => {
+  const user = await prisma.users.findUnique({ where: { id: userId } });
+  return user?.bio || "[User bio is empty]";
+}
+// Example output: "Software engineer specializing in AI" or "[User bio is empty]"
+```
+
+---
+
+#### Workspace Variables
+
+**`{workspace.id}`** - Current workspace's database ID
+```javascript
+value: (workspaceId = null) => workspaceId || "[Workspace ID]"
+// Example output: "123" or "[Workspace ID]"
+```
+
+**`{workspace.name}`** - Current workspace's name
+```javascript
+value: async (workspaceId) => {
+  const workspace = await prisma.workspaces.findUnique({ where: { id: workspaceId } });
+  return workspace?.name || "[Workspace name is empty or unknown]";
+}
+// Example output: "Engineering Documentation" or "[Workspace name is empty or unknown]"
+```
+
+---
+
+### 6.3 Custom User-Defined Variables
+
+**Location:** `server/models/systemPromptVariables.js` (database-backed)
+
+**Purpose:** Allows administrators to create custom static variables that can be used across all workspaces. These are useful for organization-specific information, common instructions, or shared context.
+
+**Variable Types:**
+- **`static`** - Fixed text values that don't change
+- **`system`** - System-level dynamic values (like time/date)
+- **`user`** - User-specific values (requires multi-user mode)
+- **`workspace`** - Workspace-specific values
+
+**Creating Custom Variables:**
+```javascript
+await SystemPromptVariables.create({
+  key: "company.name",
+  value: "Acme Corporation",
+  description: "Company name for branding",
+  type: "static",
+  userId: null
+});
+```
+
+**Using in Prompts:**
+```
+You are an AI assistant for {company.name}. Today is {date} and you are helping {user.name}.
+```
+
+**After Expansion:**
+```
+You are an AI assistant for Acme Corporation. Today is November 14, 2025 and you are helping john_doe.
+```
+
+---
+
+### 6.4 Example: Personalized Agent Prompt
+
+**Scenario:** A customer support workspace with personalized agent instructions.
+
+**Original Prompt Template:**
+```
+You are a helpful customer support assistant for {company.name}.
+
+Current user: {user.name}
+Current time: {datetime}
+Workspace: {workspace.name}
+
+Your role is to assist customers with technical issues and product questions.
+Always be professional, empathetic, and solution-focused. If you don't know
+the answer, search the knowledge base using the rag-memory tool before
+escalating to human support.
+
+User bio/context: {user.bio}
+```
+
+**Expanded Prompt (at runtime):**
+```
+You are a helpful customer support assistant for Acme Corporation.
+
+Current user: sarah_johnson
+Current time: Friday, November 14, 2025 3:45 PM
+Workspace: Customer Support - Technical Issues
+
+Your role is to assist customers with technical issues and product questions.
+Always be professional, empathetic, and solution-focused. If you don't know
+the answer, search the knowledge base using the rag-memory tool before
+escalating to human support.
+
+User bio/context: Senior Support Engineer with 5 years experience in enterprise software
+```
+
+---
+
+### 6.5 Slash Command Presets
+
+**Location:** `server/models/slashCommandsPresets.js`
+
+**Purpose:** User-defined shortcuts that expand to custom prompts or instructions. These act as prompt templates that can be quickly invoked during chat.
+
+**How They Work:**
+1. User types `/command_name` in chat
+2. System looks up the preset by command name
+3. The preset's prompt text replaces the slash command
+4. Variable expansion is applied to the preset text
+5. Expanded prompt is sent to the LLM
+
+**Example Preset:**
+```javascript
+{
+  command: "/bug-report",
+  prompt: "Please help me create a detailed bug report. Ask me about:\n1. Steps to reproduce\n2. Expected vs actual behavior\n3. Environment details\n4. Screenshots or logs\n\nCurrent time: {datetime}"
+}
+```
+
+**Usage:**
+- User types: `/bug-report`
+- System expands to full prompt with {datetime} resolved
+- LLM receives the expanded instruction
+
+**Features:**
+- Can include variable placeholders
+- User and system-defined presets
+- Workspace-specific or global
+- Supports complex multi-line prompts
+
+---
+
+### 6.6 Prompt History Tracking
+
+**Location:** `server/models/promptHistory.js`
+
+**Purpose:** Maintains an audit trail of all changes to workspace system prompts. This allows administrators to track prompt evolution, revert changes, and understand what instructions were active at any given time.
+
+**What's Tracked:**
+- Full prompt text (`openAiPrompt`)
+- Timestamp of modification
+- User who made the change
+- Workspace ID
+
+**Use Cases:**
+- Debugging unexpected AI behavior
+- Reverting to previous working prompts
+- Compliance and audit requirements
+- Analyzing prompt performance over time
+- Team collaboration on prompt engineering
+
+**Example Query:**
+```sql
+SELECT prompt, createdAt, userId
+FROM prompt_history
+WHERE workspaceId = 123
+ORDER BY createdAt DESC;
+```
+
+---
+
+## 7. Provider-Specific Prompts
+
+### 7.1 Provider Prompt Construction Pattern
+
+**Location:** Various files in `server/utils/AiProviders/*/index.js`
+
+**Purpose:** Each LLM provider (OpenAI, Anthropic, Google, etc.) has a `constructPrompt()` method that formats messages according to that provider's expected input format.
+
+**Common Pattern:**
+```javascript
+constructPrompt({
+  systemPrompt = null,  // System instructions
+  contextTexts = [],    // Retrieved documents
+  chatHistory = [],     // Conversation history
+  userPrompt = null,    // Current user message
+  attachments = []      // Files/images
+})
+```
+
+**Provider-Specific Handling:**
+- **Anthropic:** System prompt as separate parameter, supports tool use
+- **OpenAI:** System message in messages array, function calling
+- **Google:** Gemini API format with parts and roles
+- **LMStudio:** Tools handled externally, simplified format
+- **Ollama:** Local model format, streaming support
+- **Groq:** OpenAI-compatible with speed optimizations
+
+**Context Injection:**
+All providers use similar context formatting (see section 5.1), but may apply different token limits and compression strategies based on the model's capabilities.
+
+---
+
