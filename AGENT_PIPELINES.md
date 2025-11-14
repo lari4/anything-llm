@@ -602,3 +602,380 @@ functions: [
 
 ---
 
+## 3. Agent Flow Pipeline
+
+### Overview
+
+Agent Flows are custom multi-step workflows that can be invoked as agent tools. They allow complex sequences of operations (API calls, web scraping, LLM instructions) to be executed in a defined order with variable passing between steps.
+
+**Entry Point:** `server/utils/agentFlows/executor.js:executeFlow()`
+
+**When Used:**
+- Agent invokes a flow plugin (created via Agent Flows UI)
+- Flows appear as available tools to the agent
+- Each flow is a custom tool with specific parameters
+
+---
+
+### Pipeline Flow Diagram
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  Agent decides to use a Flow Tool                               │
+│  Tool Call: "customer-lookup"                                   │
+│  Parameters: { email: "user@example.com" }                      │
+└────────────────────┬────────────────────────────────────────────┘
+                     │
+                     ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Step 1: Flow Initialization                                    │
+│  - Load flow definition from database                           │
+│  - Initialize variables from parameters                         │
+│  - Parse flow steps (START → steps → END)                       │
+│                                                                  │
+│  Initial Variables:                                             │
+│  { email: "user@example.com" }                                  │
+└────────────────────┬────────────────────────────────────────────┘
+                     │
+                     ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Step 2: Execute Flow Steps Sequentially                        │
+│                                                                  │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │ Step 2a: START Block                                     │  │
+│  │ - Initialize default variables                           │  │
+│  │ - Variables: { email: "user@example.com", result: "" }   │  │
+│  └──────────────────────────────────────────────────────────┘  │
+│                     │                                            │
+│                     ▼                                            │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │ Step 2b: API_CALL Block                                  │  │
+│  │ - Type: API_CALL                                         │  │
+│  │ - Config:                                                │  │
+│  │   url: "https://api.example.com/users/${email}"          │  │
+│  │   method: "GET"                                          │  │
+│  │   resultVariable: "userData"                             │  │
+│  │                                                          │  │
+│  │ - Replace variables: ${email} → "user@example.com"      │  │
+│  │ - Execute HTTP request                                   │  │
+│  │ - Store result in variables.userData                     │  │
+│  │                                                          │  │
+│  │ Result: { id: 123, name: "John Doe", ... }              │  │
+│  └──────────────────────────────────────────────────────────┘  │
+│                     │                                            │
+│                     ▼                                            │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │ Step 2c: LLM_INSTRUCTION Block                           │  │
+│  │ - Type: LLM_INSTRUCTION                                  │  │
+│  │ - Config:                                                │  │
+│  │   instruction: "Summarize this user profile: ${userData}"│  │
+│  │   resultVariable: "summary"                              │  │
+│  │                                                          │  │
+│  │ - Replace variables: ${userData} → full JSON object      │  │
+│  │ - Send instruction + data to LLM                         │  │
+│  │ - Get LLM response                                       │  │
+│  │ - Store in variables.summary                             │  │
+│  │                                                          │  │
+│  │ Prompt Sent to LLM:                                      │  │
+│  │ "Summarize this user profile: {id: 123, name: 'John...}"│  │
+│  │                                                          │  │
+│  │ Result: "John Doe is a premium customer since 2020..."  │  │
+│  └──────────────────────────────────────────────────────────┘  │
+│                     │                                            │
+│                     ▼                                            │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │ Step 2d: WEB_SCRAPING Block (if needed)                  │  │
+│  │ - Type: WEB_SCRAPING                                     │  │
+│  │ - Config:                                                │  │
+│  │   url: "${userData.website}"                             │  │
+│  │   resultVariable: "websiteContent"                       │  │
+│  │                                                          │  │
+│  │ - Fetch and scrape website                               │  │
+│  │ - Store scraped content                                  │  │
+│  └──────────────────────────────────────────────────────────┘  │
+│                                                                  │
+└────────────────────┬────────────────────────────────────────────┘
+                     │
+                     ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Step 3: Flow Completion & Result Return                        │
+│  - All steps executed successfully                              │
+│  - Final variables state:                                       │
+│    {                                                            │
+│      email: "user@example.com",                                 │
+│      userData: {...},                                           │
+│      summary: "John Doe is a premium customer...",              │
+│      websiteContent: "..."                                      │
+│    }                                                            │
+│                                                                  │
+│  - If directOutput flag set: Return result immediately          │
+│  - Otherwise: Return to agent for further processing            │
+└────────────────────┬────────────────────────────────────────────┘
+                     │
+                     ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Step 4: Agent Processes Flow Result                            │
+│  - Flow result returned as tool response                        │
+│  - Agent LLM receives the summary                               │
+│  - Agent may:                                                   │
+│    a) Use result in final answer to user                        │
+│    b) Call another tool with this data                          │
+│    c) Request clarification                                     │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### Flow Types and Their Prompts
+
+**1. START Block**
+- No prompts involved
+- Defines initial variables
+- Entry point for flow execution
+
+**2. API_CALL Block**
+- No LLM prompts (pure API interaction)
+- HTTP request to external service
+- Can store response in variables
+- Example: `GET https://api.example.com/data/${variable}`
+
+**3. LLM_INSTRUCTION Block**
+- Uses custom instruction as prompt
+- Sent directly to LLM without system prompt wrapper
+- Can reference variables from previous steps
+- Example instruction: `"Analyze this data and extract key insights: ${apiResponse}"`
+
+**4. WEB_SCRAPING Block**
+- No LLM prompts (unless content needs summarization)
+- Fetches webpage content
+- Can trigger document summarization if content too large
+- Uses summarization prompt from section 4.1 if needed
+
+---
+
+### Variable System
+
+**Variable Syntax:** `${variableName}` or `${path.to.nested.value}`
+
+**Example Variable References:**
+```
+${email}                    → "user@example.com"
+${userData.name}            → "John Doe"
+${apiResponse.items[0].id}  → 123
+```
+
+**Variable Flow:**
+1. Initial variables from agent tool call
+2. Each step can create new variables via `resultVariable`
+3. Variables replaced in subsequent step configs
+4. Final variables returned to agent
+
+---
+
+### Configuration Impact
+
+**directOutput Flag:**
+- When true: Flow result returned directly to user (skips further agent processing)
+- When false: Result processed by agent LLM before responding
+- Useful for flows that generate complete answers
+
+**Flow as Agent Tool:**
+- Appears in agent's available functions list
+- Description defines when agent should use it
+- Parameters become flow input variables
+
+---
+
+## 4. Query Mode Pipeline
+
+### Overview
+
+Query Mode is a strict variant of the RAG pipeline that refuses to answer when no relevant context is found. This prevents hallucination and ensures all answers are grounded in available documents.
+
+**Key Difference from Chat Mode:** Returns refusal message instead of attempting to answer from general knowledge.
+
+---
+
+### Decision Points
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  User Query in Query Mode                                       │
+└────────────────────┬────────────────────────────────────────────┘
+                     │
+                     ▼
+        ┌────────────────────────────┐
+        │ Does workspace have        │
+        │ embeddings?                │◄─── Check 1
+        └────────┬───────────────────┘
+                 │ NO
+                 ▼
+        ┌────────────────────────────┐
+        │ Return Query Refusal       │
+        │ Response                   │
+        └────────────────────────────┘
+                 │ YES
+                 ▼
+        ┌────────────────────────────┐
+        │ Perform Vector Search      │
+        │ + Check Pinned Docs        │◄─── Check 2
+        └────────┬───────────────────┘
+                 │
+                 ▼
+        ┌────────────────────────────┐
+        │ contextTexts.length > 0?   │
+        └────────┬───────────────────┘
+                 │ NO
+                 ▼
+        ┌────────────────────────────┐
+        │ Return Query Refusal       │
+        │ Response                   │
+        └────────────────────────────┘
+                 │ YES
+                 ▼
+        ┌────────────────────────────┐
+        │ Continue with Standard     │
+        │ RAG Pipeline               │
+        └────────────────────────────┘
+```
+
+**Refusal Response Prompt:**
+```
+workspace.queryRefusalResponse || "There is no relevant information in this workspace to answer your query."
+```
+
+---
+
+## 5. Message Compression Pipeline
+
+### Overview
+
+When the assembled prompt (system + context + history + user message) exceeds the model's context window, the compression pipeline intelligently truncates content while preserving the most important information.
+
+**Algorithm:** "Cannonball" - middle-out truncation
+
+---
+
+### Compression Flow
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  Assemble Full Prompt                                           │
+│  - System prompt (expanded with variables)                      │
+│  - Context texts (retrieved documents)                          │
+│  - Chat history (N previous messages)                           │
+│  - Current user message                                         │
+└────────────────────┬────────────────────────────────────────────┘
+                     │
+                     ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Count Tokens (using tiktoken)                                  │
+│  - Total tokens in assembled prompt                             │
+│  - Compare to model's context limit                             │
+└────────────────────┬────────────────────────────────────────────┘
+                     │
+         ┌───────────┴───────────┐
+         │                       │
+         ▼                       ▼
+    Under Limit            Over Limit
+         │                       │
+         │                       ▼
+         │          ┌────────────────────────────────────────┐
+         │          │ Apply Token Budgets                    │
+         │          │ - System: 15% of context window        │
+         │          │ - History: 15% of context window       │
+         │          │ - User+Context: 70% of context window  │
+         │          └────────────┬───────────────────────────┘
+         │                       │
+         │                       ▼
+         │          ┌────────────────────────────────────────┐
+         │          │ Truncate Components                    │
+         │          │                                        │
+         │          │ 1. Preserve:                           │
+         │          │    - Current user message (always)     │
+         │          │    - Last 3 message pairs (if possible)│
+         │          │                                        │
+         │          │ 2. Truncate History (Cannonball):      │
+         │          │    - Start from middle of array        │
+         │          │    - Remove alternating messages       │
+         │          │    - Work outward from center          │
+         │          │                                        │
+         │          │ 3. If still over limit:                │
+         │          │    - Truncate system prompt            │
+         │          │    - Truncate context documents        │
+         │          └────────────┬───────────────────────────┘
+         │                       │
+         └───────────┬───────────┘
+                     │
+                     ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Return Compressed Messages                                     │
+│  - Fits within context window                                   │
+│  - Most important info preserved                                │
+│  - Ready for LLM invocation                                     │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### Cannonball Algorithm Example
+
+**Original History (10 messages):**
+```
+[0] User: First question
+[1] Assistant: First answer
+[2] User: Second question
+[3] Assistant: Second answer
+[4] User: Third question      ← Start here (middle)
+[5] Assistant: Third answer   ← Remove first
+[6] User: Fourth question     ← Remove second
+[7] Assistant: Fourth answer
+[8] User: Fifth question      ← Preserve (last 3 pairs)
+[9] Assistant: Fifth answer   ← Preserve
+[10] User: Current question   ← Preserve (never truncate)
+```
+
+**After Compression (if needed):**
+```
+[0] User: First question
+[1] Assistant: First answer
+[3] Assistant: Second answer  ← Gap from removed message
+[7] Assistant: Fourth answer  ← Gap from removed message
+[8] User: Fifth question      ← Last 3 pairs preserved
+[9] Assistant: Fifth answer
+[10] User: Current question
+```
+
+---
+
+## Summary: Prompt Usage Across All Pipelines
+
+### RAG Chat Pipeline
+1. **workspace.openAiPrompt** - System instructions (with variables)
+2. **Context formatting** - `[CONTEXT N]: ... [END CONTEXT N]`
+3. **Query refusal** - Optional refusal message
+
+### Agent Tool Execution Pipeline
+1. **Agent system prompt** - workspace.openAiPrompt or default agent prompt
+2. **Tool descriptions** - Each tool's description field
+3. **Tool examples** - Embedded in tool definitions
+
+### Agent Flow Pipeline
+1. **LLM instruction prompts** - Custom instructions per step
+2. **Summarization prompt** - If web scraping exceeds limits
+3. **No system prompt** - Raw instructions sent to LLM
+
+### Query Mode Pipeline
+1. **Same as RAG Chat** - But with strict refusal logic
+2. **Refusal response** - workspace.queryRefusalResponse
+
+### Message Compression
+1. **No new prompts** - Intelligently truncates existing prompts
+2. **Preserves** - Current message, recent history, system prompt core
+
+---
+
+**End of Documentation**
+
+For questions or contributions to this documentation, please refer to the AnythingLLM GitHub repository.
+
